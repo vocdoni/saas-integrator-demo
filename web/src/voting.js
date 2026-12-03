@@ -1,5 +1,5 @@
 import { VocdoniApiClient, JobFailedError, hashMemberPassword } from '@vocdoni/api-client'
-import { buildVoteTransaction, EphemeralSigner, signBlindCspBallots, ProofCA_Type } from '@vocdoni/api-voting'
+import { buildVoteTransaction, EphemeralSigner, signBlindCspBallots, CSP_PROOF_TYPES } from '@vocdoni/api-voting'
 
 // Casts ballots on a multi-question voting process (saas-backend #571) entirely through the SaaS API.
 // The voter authenticates ONCE against the process census, CSP-signs the whole ballot in ONE call, builds
@@ -11,8 +11,7 @@ import { buildVoteTransaction, EphemeralSigner, signBlindCspBallots, ProofCA_Typ
 //  - regular census: POST /processes/{id}/sign-batch (saas-backend #634) — one CSP round trip.
 //  - anonymous census (saas-backend #641, blind CSP): signBlindCspBallots() runs the two-round
 //    blind-signature protocol (blind-point → blind → blind-sign → unblind) so the CSP never links the
-//    voter to the ballot; the envelope then carries an ECDSA_BLIND_PIDSALTED proof. The CSP-pinned
-//    `weight` must be passed back verbatim — it is hashed into the key the chain verifies against.
+//    voter to the ballot; the sign result is passed as `csp` and the proof type is read from it.
 // A per-ballot sign failure (e.g. already_consumed) becomes a failed outcome row and the rest still
 // relay. No automatic re-sign: a successful re-sign burns the election's finite overwrite budget.
 //
@@ -45,9 +44,11 @@ export async function castProcessVotes({ apiUrl, processId, chainId, memberNumbe
 
   // 3. Sign the whole ballot in one shot. NB: `processId` here is the SaaS process id, not an
   //    election id — both endpoints are process-scoped.
+  // saas-backend refuses V3 signatures to a client that does not declare the proof types it can
+  // spend; signBlindCspBallots declares them itself.
   const signatures = anonymous
     ? await signBlindCspBallots({ processId, authToken, client, ballots })
-    : (await client.elections.signBatch(processId, { authToken, ballots })).signatures
+    : (await client.elections.signBatch(processId, { authToken, ballots, proofTypes: CSP_PROOF_TYPES })).signatures
   const byUpstream = new Map((signatures ?? []).map((s) => [s.upstreamId, s]))
 
   // 4. Build envelopes for the signed ballots; sign failures turn into outcome rows below.
@@ -67,9 +68,7 @@ export async function castProcessVotes({ apiUrl, processId, chainId, memberNumbe
         choices: a.choices,
         chainId,
         signer: signers[i],
-        cspSignature: s.signature,
-        cspWeight: s.weight,
-        ...(anonymous ? { proofType: ProofCA_Type.ECDSA_BLIND_PIDSALTED } : {}),
+        csp: s,
         ...(a.memo ? { memo: a.memo } : {}),
       }),
     })
