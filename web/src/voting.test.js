@@ -34,6 +34,9 @@ vi.mock('@vocdoni/api-client', () => ({
   },
 }))
 
+// Opaque token — the code must pass it through as-is, so identity is what matters.
+const CSP_PROOF_TYPES = ['ECDSA', 'ECDSA_PIDSALTED', 'ECDSA_BLIND', 'ECDSA_BLIND_PIDSALTED']
+
 vi.mock('@vocdoni/api-voting', () => ({
   EphemeralSigner: class {
     constructor() {
@@ -42,8 +45,7 @@ vi.mock('@vocdoni/api-voting', () => ({
   },
   buildVoteTransaction: h.buildVoteTransaction,
   signBlindCspBallots: h.signBlindCspBallots,
-  // Opaque token — the code must pass it through as-is, so identity is what matters.
-  ProofCA_Type: { ECDSA_BLIND_PIDSALTED: 'blind-proof-type' },
+  CSP_PROOF_TYPES,
 }))
 
 const { castProcessVotes } = await import('./voting.js')
@@ -107,6 +109,7 @@ describe('castProcessVotes', () => {
         { upstreamId: 'q2', address: '0xsigner2' },
         { upstreamId: 'q3', address: '0xsigner3' },
       ],
+      proofTypes: CSP_PROOF_TYPES,
     })
     expect(h.signBlindCspBallots).not.toHaveBeenCalled()
   })
@@ -153,15 +156,13 @@ describe('castProcessVotes', () => {
 
     for (const [opts] of h.buildVoteTransaction.mock.calls) {
       expect(opts.chainId).toBe('vocdoni-test-1')
-      // No proofType on the plain path — buildVoteTransaction defaults to ECDSA_PIDSALTED.
+      // The whole sign result travels as `csp`; proof type and weight are inside it.
+      expect(opts.cspSignature).toBeUndefined()
+      expect(opts.cspWeight).toBeUndefined()
       expect(opts.proofType).toBeUndefined()
     }
-    // Per-ballot signature + weight verbatim from the matching batch entry.
-    expect(h.buildVoteTransaction.mock.calls.map((c) => [c[0].cspSignature, c[0].cspWeight])).toEqual([
-      ['sig1', '0x1'],
-      ['sig2', '0x2'],
-      ['sig3', '0x3'],
-    ])
+    // The whole sign entry is passed as csp, matched by upstreamId.
+    expect(h.buildVoteTransaction.mock.calls.map((c) => c[0].csp)).toEqual(SIGNED)
   })
 
   it('matches signatures by upstreamId, not by position', async () => {
@@ -170,7 +171,7 @@ describe('castProcessVotes', () => {
 
     await cast()
 
-    expect(h.buildVoteTransaction.mock.calls.map((c) => [c[0].processId, c[0].cspSignature])).toEqual([
+    expect(h.buildVoteTransaction.mock.calls.map((c) => [c[0].processId, c[0].csp?.signature])).toEqual([
       ['q1', 'sig1'],
       ['q2', 'sig2'],
       ['q3', 'sig3'],
@@ -227,13 +228,15 @@ describe('castProcessVotes', () => {
     expect(h.signBatch).not.toHaveBeenCalled()
   })
 
-  it('anonymous: stamps the blind proof type and the verbatim weight on every envelope', async () => {
+  it('anonymous: passes the whole sign result as csp on every envelope', async () => {
     await cast(ANSWERS, { anonymous: true })
 
+    // The proof type and weight are inside the csp object; callers must not set them separately.
     for (const [opts] of h.buildVoteTransaction.mock.calls) {
-      expect(opts.proofType).toBe('blind-proof-type')
+      expect(opts.proofType).toBeUndefined()
+      expect(opts.cspWeight).toBeUndefined()
     }
-    expect(h.buildVoteTransaction.mock.calls.map((c) => c[0].cspWeight)).toEqual(['0x1', '0x2', '0x3'])
+    expect(h.buildVoteTransaction.mock.calls.map((c) => c[0].csp?.weight)).toEqual(['0x1', '0x2', '0x3'])
   })
 
   it('maps a completed job onto per-question outcomes, index-aligned', async () => {
