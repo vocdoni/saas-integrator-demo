@@ -184,6 +184,8 @@ when in doubt.
 
 - **`vocdoni-ballot-protocol`** — the ballot/result encoding behind the voting types (choices ↔ vote
   array ↔ tally matrix). Reach for it when touching `voteType`, ballot building, or `tallyCounts`.
+  It is its own plugin in the `vocdoni/skills` marketplace; install it with
+  `claude plugin install vocdoni-ballot-protocol@vocdoni`.
 - **`vocdoni-sdk`** — the older `@vocdoni/sdk`; this repo uses `@vocdoni/integrator-sdk` instead, but
   the SDK/CSP/bundle concepts still transfer when reasoning about `web/src/voting.js`.
 
